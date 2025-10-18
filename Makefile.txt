@@ -1,0 +1,21 @@
+BINARY=host-monitor
+BUILD_DIR=./bin
+STATIC_DIR=static
+
+.PHONY: all build clean run test
+
+all: build
+
+build:
+	@echo ">> go build"
+	GOOS=linux GOARCH=amd64 go build -o $(BINARY) ./...
+
+clean:
+	@rm -f $(BINARY)
+
+run: build
+	@echo "Run: sudo ./$(BINARY) -hosts=\"8.8.8.8,1.1.1.1\" -port=8080 -interval=5"
+	@./$(BINARY)
+
+test:
+	@echo "No unit tests provided yet."

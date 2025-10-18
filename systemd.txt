@@ -1,0 +1,6 @@
+sudo mkdir -p /opt/host-monitor
+sudo cp host-monitor /opt/host-monitor/
+sudo cp -r static /opt/host-monitor/static
+sudo cp host-monitor.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now host-monitor.service

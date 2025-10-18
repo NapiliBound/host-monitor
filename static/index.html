@@ -1,0 +1,152 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Host Monitor</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; margin: 0; background: #0f172a; color: #e6eef8; }
+    .container { max-width: 1100px; margin: 24px auto; padding: 20px; }
+    header { display:flex; align-items:center; justify-content:space-between; margin-bottom: 18px; }
+    h1 { margin:0; font-size: 20px; font-weight:800; }
+    .grid { display:grid; grid-template-columns: 1fr 420px; gap: 18px; }
+    .card { background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius: 12px; padding: 14px; box-shadow: 0 6px 18px rgba(2,6,23,0.6); }
+    table { width:100%; border-collapse:collapse; font-size: 13px; }
+    th, td { text-align:left; padding: 8px 6px; }
+    th { color: #9fb0c9; font-weight:600; font-size:12px; }
+    tr + tr td { border-top: 1px solid rgba(255,255,255,0.03); }
+    .badge-up { color:#052e1f; background:#6ee7b7; padding:6px 10px; border-radius:999px; font-weight:600; display:inline-block; }
+    .badge-down { color:#3b021f; background:#ff9b9b; padding:6px 10px; border-radius:999px; font-weight:700; display:inline-block; }
+    .host-name { font-weight:700; font-size:14px; }
+    .metric { font-weight:600; }
+    canvas { width:100% !important; height:250px !important; }
+    .small { font-size:12px; color:#9fb0c9; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Host Monitor — real time</h1>
+      <div class="small">Live updates via SSE • <span id="last-update">—</span></div>
+    </header>
+
+    <div class="grid">
+      <div class="card" style="min-height:480px;">
+        <h3 style="margin:0 0 10px 0;">Latency chart</h3>
+        <canvas id="latChart"></canvas>
+        <div style="display:flex; gap:12px; margin-top:12px;">
+          <div class="small">Green = up, Red = down. Hover for details.</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card" style="margin-bottom:12px;">
+          <h3 style="margin-top:0;">Hosts</h3>
+          <table id="hostsTable">
+            <thead>
+              <tr><th>Host</th><th>Status</th><th>Avg</th><th>Loss</th><th>Last seen</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Details</h3>
+          <pre id="details" style="white-space:pre-wrap; font-size:12px; color:#cfe7ff;"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let chart = null;
+const colors = ["#4ade80","#60a5fa","#f472b6","#f97316","#f87171","#34d399"];
+let latest = [];
+let hostsOrder = [];
+
+function setupChart(hosts) {
+  const ctx = document.getElementById('latChart').getContext('2d');
+  const datasets = hosts.map((h, i) => ({
+    label: h.host,
+    data: generateChartData(h),
+    tension: 0.25,
+    pointRadius: 1,
+    borderWidth: 2,
+    borderColor: colors[i % colors.length],
+    fill: false
+  }));
+  if (chart) chart.destroy();
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: { datasets },
+    options: {
+      animation: false,
+      parsing: false,
+      normalized: true,
+      scales: {
+        x: { type: 'time', time: { unit: 'second' }, ticks: { color: '#9fb0c9' } },
+        y: { title: { display:true, text:'Latency (ms)' }, ticks: { color: '#9fb0c9' } }
+      },
+      plugins: { legend: { labels: { color: '#cfe7ff' } } }
+    }
+  });
+}
+
+function generateChartData(h) {
+  // convert samples to {x: date, y: val or null}
+  return h.samples.map(s => ({ x: s.timestamp * 1000, y: s.latency_ms >= 0 ? s.latency_ms : null }));
+}
+
+function updateUI(data) {
+  document.getElementById('last-update').innerText = new Date().toLocaleTimeString();
+  latest = data;
+  hostsOrder = data.map(d=>d.host);
+  // table
+  const tbody = document.querySelector('#hostsTable tbody');
+  tbody.innerHTML = '';
+  data.forEach(d => {
+    const tr = document.createElement('tr');
+    const status = d.up ? `<span class="badge-up">UP</span>` : `<span class="badge-down">DOWN</span>`;
+    const lastSeen = d.last_seen_unix ? new Date(d.last_seen_unix*1000).toLocaleTimeString() : "—";
+    tr.innerHTML = `<td><div class="host-name">${d.host}</div><div class="small">${d.total_sent} probes</div></td>
+      <td>${status}</td>
+      <td class="metric">${d.avg_latency_ms? d.avg_latency_ms.toFixed(1)+' ms':'—'}</td>
+      <td class="metric">${d.packet_loss_percent.toFixed(1)}%</td>
+      <td class="small">${lastSeen}</td>`;
+    tr.addEventListener('click', ()=>showDetails(d));
+    tbody.appendChild(tr);
+  });
+
+  setupChart(data);
+}
+
+function showDetails(d) {
+  const el = document.getElementById('details');
+  el.textContent = JSON.stringify(d, null, 2);
+}
+
+function connectSSE() {
+  const es = new EventSource('/events');
+  es.onmessage = e => {
+    try {
+      const data = JSON.parse(e.data);
+      updateUI(data);
+    } catch (err) {
+      console.error("parse", err, e.data);
+    }
+  };
+  es.onerror = () => {
+    console.warn("EventSource error — retrying in 3s");
+    setTimeout(()=> {
+      es.close();
+      connectSSE();
+    }, 3000);
+  };
+}
+
+connectSSE();
+</script>
+</body>
+</html>
